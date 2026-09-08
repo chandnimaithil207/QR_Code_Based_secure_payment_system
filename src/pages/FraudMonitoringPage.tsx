@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Copy, KeyRound, Clock, Bug, Loader2, AlertCircle } from 'lucide-react';
+import { Copy, KeyRound, Clock, Bug, Loader2, AlertCircle, ScanLine } from 'lucide-react';
 import StatCard from '../components/StatCard';
 import { supabase } from '../lib/supabaseClient';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
@@ -17,6 +17,7 @@ const fraudTypeColors: Record<string, string> = {
   'Invalid Token': 'text-cyber-red bg-cyber-red/20',
   'Expired QR': 'text-cyber-yellow bg-cyber-yellow/20',
   'Tampering': 'text-cyber-purple bg-cyber-purple/20',
+  'Screenshot Mismatch': 'text-cyber-red bg-cyber-red/20',
 };
 
 const chartColorMap: Record<string, string> = {
@@ -24,6 +25,7 @@ const chartColorMap: Record<string, string> = {
   'Invalid Token': '#ff4477',
   'Expired QR': '#ffd700',
   'Tampering': '#dd55ff',
+  'Screenshot Mismatch': '#ff6b6b',
 };
 
 export default function FraudMonitoringPage() {
@@ -56,7 +58,7 @@ export default function FraudMonitoringPage() {
     return acc;
   }, {});
 
-  const pieData = (['Duplicate Payment', 'Invalid Token', 'Expired QR', 'Tampering'] as const)
+  const pieData = (['Duplicate Payment', 'Invalid Token', 'Expired QR', 'Tampering', 'Screenshot Mismatch'] as const)
     .map(name => ({
       name,
       value: counts[name] ?? 0,
@@ -71,11 +73,12 @@ export default function FraudMonitoringPage() {
         <p className="text-sm text-gray-500 mt-1 font-mono">Real-time fraud detection and alert system</p>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 lg:gap-4">
         <StatCard title="Duplicate TXN" value={counts['Duplicate Payment'] ?? 0} icon={<Copy className="w-4 h-4" />} color="blue" />
         <StatCard title="Invalid Tokens" value={counts['Invalid Token'] ?? 0} icon={<KeyRound className="w-4 h-4" />} color="red" />
         <StatCard title="Expired QR" value={counts['Expired QR'] ?? 0} icon={<Clock className="w-4 h-4" />} color="yellow" />
         <StatCard title="Tampering" value={counts['Tampering'] ?? 0} icon={<Bug className="w-4 h-4" />} color="red" />
+        <StatCard title="Screenshot Mismatch" value={counts['Screenshot Mismatch'] ?? 0} icon={<ScanLine className="w-4 h-4" />} color="red" />
       </div>
 
       <div className="grid lg:grid-cols-3 gap-6">

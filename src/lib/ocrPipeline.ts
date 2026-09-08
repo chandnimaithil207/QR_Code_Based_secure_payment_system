@@ -3,6 +3,7 @@ import { supabase } from './supabaseClient';
 export interface OCRExtractResult {
   transactionId: string;
   amount: string;
+  rawText: string;
 }
 
 export interface VerificationResult {
@@ -18,16 +19,21 @@ export function preprocessImage(imageDataUrl: string): Promise<string> {
   return new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
-      const maxSize = 1000;
+      const maxSize = 1600;
       const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
       const canvas = document.createElement('canvas');
       const ctx = canvas.getContext('2d')!;
 
       canvas.width = Math.round(img.width * scale);
       canvas.height = Math.round(img.height * scale);
-      ctx.filter = 'contrast(1.4) grayscale(100%)';
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
 
+      // Upscale small images for better OCR accuracy
+      if (scale < 1) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+      }
+
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
       resolve(canvas.toDataURL('image/png'));
     };
     img.src = imageDataUrl;
@@ -42,8 +48,9 @@ function loadTesseract(): Promise<any> {
   if (tesseractPromise) return tesseractPromise;
 
   tesseractPromise = new Promise((resolve, reject) => {
-    // If already loaded via npm import, use that
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
     if ((window as any).Tesseract) {
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       resolve((window as any).Tesseract);
       return;
     }
@@ -96,9 +103,25 @@ export async function runOCR(
   return text;
 }
 
+// OCR commonly misreads individual characters. Fix the most frequent ones in IDs.
+function fixOcrCharMistakes(s: string): string {
+  return s
+    .replace(/O/g, '0')
+    .replace(/I/g, '1')
+    .replace(/l/g, '1')
+    .replace(/S/g, '5')
+    .replace(/B/g, '8')
+    .replace(/Z/g, '2')
+    .replace(/G/g, '6');
+}
+
 export function extractTransactionDetails(text: string): OCRExtractResult {
+  // Normalize whitespace around commas in numbers so digit-grouping regex works
+  const normalizedText = text.replace(/(\d)\s*,\s*(\d)/g, '$1,$2');
+
+  // Transaction ID patterns — try several, pick the best match
   const txnPatterns = [
-    /TXN[-\s]?\d{4,10}/i,
+    /TXN[-\s]?(\d{4,10})/i,
     /Transaction\s*(?:ID|No\.?|#)[:\s]*([A-Z0-9][\w-]{4,20})/i,
     /TXN([A-Z0-9-]{4,10})/i,
     /#[A-Z0-9]{5,10}/i,
@@ -107,19 +130,23 @@ export function extractTransactionDetails(text: string): OCRExtractResult {
 
   let foundTxn = '';
   for (const pattern of txnPatterns) {
-    const match = text.match(pattern);
+    const match = normalizedText.match(pattern);
     if (match) {
-      foundTxn = match[0]
+      const raw = match[0]
         .replace(/^(Transaction\s*(?:ID|No\.?|#)[:\s]*|ID[:\s]*)/i, '')
         .replace(/\s/g, '')
         .toUpperCase();
+      // If it starts with TXN, keep the prefix; otherwise just the captured group
+      if (raw.startsWith('TXN')) {
+        foundTxn = raw;
+      } else if (match[1]) {
+        foundTxn = `TXN-${fixOcrCharMistakes(match[1])}`;
+      } else {
+        foundTxn = raw;
+      }
       break;
     }
   }
-
-  // OCR often inserts spaces or line breaks around commas in numbers (e.g. "15, 000" or "15,\n000").
-  // Normalize those before matching so the digit-grouping regex can see the full number.
-  const normalizedText = text.replace(/(\d)\s*,\s*(\d)/g, '$1,$2');
 
   const amountPatterns = [
     /₹\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/,
@@ -127,7 +154,7 @@ export function extractTransactionDetails(text: string): OCRExtractResult {
     /Total[:\s]*₹?\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/i,
     /Paid[:\s]*₹?\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/i,
     /(\d{1,3}(?:,\d{3})?\.\d{2})\s*(?:USD|INR)?/i,
-    // Fallback: bare integer with optional comma-grouping (e.g. "15,000")
+    // Fallback: bare integer with comma-grouping (e.g. "15,000")
     /(\d{1,3}(?:,\d{3})+)\b/,
   ];
 
@@ -146,6 +173,7 @@ export function extractTransactionDetails(text: string): OCRExtractResult {
   return {
     transactionId: foundTxn,
     amount: foundAmount ? `₹${foundAmount}` : '',
+    rawText: text,
   };
 }
 
@@ -158,7 +186,7 @@ export async function verifyAgainstDatabase(
 
   const { data: tx, error: lookupError } = await supabase
     .from('transactions')
-    .select('transaction_id, amount, customer_name, status, created_at')
+    .select('transaction_id, amount, customer_name, status, created_at, user_id')
     .eq('transaction_id', transactionId.trim())
     .maybeSingle();
 
@@ -172,6 +200,14 @@ export async function verifyAgainstDatabase(
       submitted_amount: submittedAmount.trim(),
       matched: false,
       customer_name: null,
+    });
+
+    // Log as fraud: a screenshot was submitted for a transaction that doesn't exist
+    await supabase.from('fraud_logs').insert({
+      transaction_id: transactionId.trim(),
+      fraud_type: 'Screenshot Mismatch',
+      description: `Screenshot verification failed — transaction "${transactionId.trim()}" not found in database`,
+      user_id: null,
     });
 
     return {
@@ -194,6 +230,20 @@ export async function verifyAgainstDatabase(
     customer_name: tx.customer_name ?? null,
   });
 
+  if (!matched) {
+    // Log as fraud: screenshot amount or status doesn't match server records
+    const reasons: string[] = [];
+    if (!amountMatches) reasons.push(`amount mismatch (submitted ₹${parsedAmount.toFixed(2)}, server ₹${Number(tx.amount).toFixed(2)})`);
+    if (tx.status !== 'verified') reasons.push(`transaction status is "${tx.status}"`);
+
+    await supabase.from('fraud_logs').insert({
+      transaction_id: transactionId.trim(),
+      fraud_type: 'Screenshot Mismatch',
+      description: `Screenshot verification failed — ${reasons.join('; ')}`,
+      user_id: tx.user_id ?? null,
+    });
+  }
+
   return {
     transactionId: tx.transaction_id,
     amount: Number(tx.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 }),
@@ -211,7 +261,6 @@ export async function processImageForVerification(
   onProgress?.('Preparing image...');
 
   const text = await runOCR(imageDataUrl, onProgress);
-  console.log('OCR extracted text:', text);
 
   onProgress?.('Extracting transaction details...');
 
