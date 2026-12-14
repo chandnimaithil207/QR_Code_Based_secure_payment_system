@@ -1,5 +1,5 @@
 import { useState, useRef } from 'react';
-import { Upload, ScanLine, CheckCircle2, XCircle, FileImage, Hash, IndianRupee, User, Loader2, Wand2, ChevronDown, ChevronUp } from 'lucide-react';
+import { Upload, ScanLine, CheckCircle2, XCircle, FileImage, Hash, IndianRupee, User, Loader2, Wand2 } from 'lucide-react';
 import { runOCR, extractTransactionDetails, verifyAgainstDatabase } from '../lib/ocrPipeline';
 import type { OCRResult } from '../types';
 
@@ -11,8 +11,6 @@ export default function ScreenshotVerifyPage() {
   const [ocrResult, setOcrResult] = useState<OCRResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ocrProgress, setOcrProgress] = useState<string | null>(null);
-  const [rawOcrText, setRawOcrText] = useState<string | null>(null);
-  const [showRawText, setShowRawText] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const handleUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -41,8 +39,6 @@ export default function ScreenshotVerifyPage() {
         if (msg) setOcrProgress(msg);
       });
 
-      setRawOcrText(text);
-
       setOcrProgress('Extracting transaction details...');
 
       const { transactionId: foundTxn, amount: foundAmount } = extractTransactionDetails(text);
@@ -67,7 +63,6 @@ export default function ScreenshotVerifyPage() {
       console.error('OCR error:', err);
       setError('OCR failed. Please enter the details manually.');
       setOcrProgress(null);
-      setRawOcrText(null);
     }
 
     setAnalyzing(false);
@@ -108,8 +103,6 @@ export default function ScreenshotVerifyPage() {
     setAnalyzing(false);
     setError(null);
     setOcrProgress(null);
-    setRawOcrText(null);
-    setShowRawText(false);
   };
 
   return (
@@ -202,21 +195,6 @@ export default function ScreenshotVerifyPage() {
                 <div className="flex items-center gap-2 bg-cyber-red/15 border border-cyber-red/50 text-cyber-red text-xs px-3 py-2 rounded-lg">
                   <XCircle className="w-3.5 h-3.5 flex-shrink-0" />
                   <span>{error}</span>
-                </div>
-              )}
-
-              {rawOcrText && (
-                <div className="border border-surface-600 rounded-lg overflow-hidden">
-                  <button
-                    onClick={() => setShowRawText(s => !s)}
-                    className="w-full flex items-center justify-between px-3 py-2 bg-surface-800 text-xs text-gray-400 hover:text-white transition-colors"
-                  >
-                    <span className="font-mono">View raw OCR text (debug)</span>
-                    {showRawText ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                  </button>
-                  {showRawText && (
-                    <pre className="text-xs text-gray-500 font-mono p-3 max-h-40 overflow-auto bg-surface-950 whitespace-pre-wrap">{rawOcrText}</pre>
-                  )}
                 </div>
               )}
 

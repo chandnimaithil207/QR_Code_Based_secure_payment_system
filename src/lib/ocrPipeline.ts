@@ -107,6 +107,7 @@ export async function runOCR(
 function fixOcrCharMistakes(s: string): string {
   return s
     .replace(/O/g, '0')
+    .replace(/o/g, '0')
     .replace(/I/g, '1')
     .replace(/l/g, '1')
     .replace(/S/g, '5')
@@ -148,25 +149,36 @@ export function extractTransactionDetails(text: string): OCRExtractResult {
     }
   }
 
-  const amountPatterns = [
-    /₹\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/,
-    /Amount[:\s]*₹?\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/i,
-    /Total[:\s]*₹?\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/i,
-    /Paid[:\s]*₹?\s?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/i,
-    /(\d{1,3}(?:,\d{3})?\.\d{2})\s*(?:USD|INR)?/i,
-    // Fallback: bare integer with comma-grouping (e.g. "15,000")
-    /(\d{1,3}(?:,\d{3})+)\b/,
+  // Amounts often have digits misread as lookalike letters (O for 0, S for 5, etc.)
+  // and may appear without a currency symbol, e.g. "Amount Paid 2699.00"
+  const AMOUNT_CHARS = '[0-9OIlSBZGo,.]';
+  const amountPatterns: Array<[RegExp, boolean]> = [
+    // Labeled lines like "Amount Paid 2699.00" / "Total: Rs 15,000" — most reliable
+    [new RegExp(`(?:amount(?:\\s*paid)?|total|paid)\\s*(?:[:₹$-]*)\\s*(${AMOUNT_CHARS}{2,15})`, 'i'), true],
+    // Currency symbol / code prefixes
+    [new RegExp(`₹\\s*(${AMOUNT_CHARS}{2,15})`), true],
+    [new RegExp(`(?:rs|inr)\\.?\\s*(${AMOUNT_CHARS}{2,15})`, 'i'), true],
+    // Bare decimal amount, e.g. "2699.00" — unlikely to be a date or ID
+    [new RegExp(`(${AMOUNT_CHARS}?\\d[0-9,]*\\.\\d{2})(?!\\d)`), true],
+    // Fallback: integer with comma-grouping, e.g. "15,000"
+    [/(\d{1,3}(?:,\d{3})+)\b/, true],
   ];
 
   let foundAmount = '';
-  for (const pattern of amountPatterns) {
+  for (const [pattern] of amountPatterns) {
     const match = normalizedText.match(pattern);
-    if (match) {
-      foundAmount = match[1].replace(/,/g, '');
-      if (parseFloat(foundAmount) > 0) {
+    if (match?.[1]) {
+      // Convert lookalike letters to digits first, so "SZ99.OO" becomes "5699.00"
+      const withDigits = fixOcrCharMistakes(match[1]).replace(/[^0-9.,]/g, '');
+      // Treat a trailing ".NN" as the decimal part; everything else is a separator
+      const decimalSplit = withDigits.match(/^(.*)\.(\d{2})$/);
+      const cleaned = decimalSplit
+        ? `${decimalSplit[1].replace(/[.,]/g, '')}.${decimalSplit[2]}`
+        : withDigits.replace(/[.,]/g, '');
+      if (cleaned && parseFloat(cleaned) > 0) {
+        foundAmount = cleaned;
         break;
       }
-      foundAmount = '';
     }
   }
 
