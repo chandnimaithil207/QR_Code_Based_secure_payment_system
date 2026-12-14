@@ -41,6 +41,8 @@ export interface OCRResult {
   date: string;
   customerName: string | null;
   verified: boolean;
+  status?: 'verified' | 'mismatch' | 'not_found' | 'manual_review';
+  evaluation?: import('../lib/fraudEngine').FraudEvaluation;
 }
 
 export interface DashboardStats {

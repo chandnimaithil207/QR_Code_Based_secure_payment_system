@@ -1,6 +1,7 @@
 import { useState, useRef } from 'react';
-import { Upload, ScanLine, CheckCircle2, XCircle, FileImage, Hash, IndianRupee, User, Loader2, Wand2 } from 'lucide-react';
+import { Upload, ScanLine, CheckCircle2, XCircle, FileImage, Hash, IndianRupee, User, Loader2, Wand2, AlertTriangle } from 'lucide-react';
 import { runOCR, extractTransactionDetails, verifyAgainstDatabase } from '../lib/ocrPipeline';
+import { computeScreenshotHash } from '../lib/fraudEngine';
 import type { OCRResult } from '../types';
 
 export default function ScreenshotVerifyPage() {
@@ -78,7 +79,12 @@ export default function ScreenshotVerifyPage() {
     setAnalyzing(true);
 
     try {
-      const result = await verifyAgainstDatabase(transactionId.trim(), submittedAmount.trim());
+      let hash: string | null = null;
+      if (image) {
+        try { hash = await computeScreenshotHash(image); } catch { hash = null; }
+      }
+
+      const result = await verifyAgainstDatabase(transactionId.trim(), submittedAmount.trim(), hash);
 
       setAnalyzing(false);
 
@@ -88,6 +94,8 @@ export default function ScreenshotVerifyPage() {
         date: result.date,
         customerName: result.customerName,
         verified: result.verified,
+        status: result.status,
+        evaluation: result.evaluation,
       });
     } catch (err) {
       setAnalyzing(false);
@@ -258,12 +266,20 @@ export default function ScreenshotVerifyPage() {
               <div className={`rounded-xl p-5 text-center border ${
                 ocrResult.verified
                   ? 'border-cyber-green/50 bg-cyber-green/15 glow-green'
-                  : 'border-cyber-red/50 bg-cyber-red/15 glow-red'
+                  : ocrResult.status === 'manual_review'
+                    ? 'border-cyber-yellow/50 bg-cyber-yellow/15'
+                    : 'border-cyber-red/50 bg-cyber-red/15 glow-red'
               }`}>
                 {ocrResult.verified ? (
                   <>
                     <CheckCircle2 className="w-10 h-10 text-cyber-green mx-auto mb-2" />
                     <h3 className="text-lg font-bold text-cyber-green">Payment Verified</h3>
+                  </>
+                ) : ocrResult.status === 'manual_review' ? (
+                  <>
+                    <AlertTriangle className="w-10 h-10 text-cyber-yellow mx-auto mb-2" />
+                    <h3 className="text-lg font-bold text-cyber-yellow">Manual Review Required</h3>
+                    <p className="text-xs text-gray-400 mt-1">Amount could not be read reliably. Not classified as fraud.</p>
                   </>
                 ) : (
                   <>
@@ -272,6 +288,22 @@ export default function ScreenshotVerifyPage() {
                   </>
                 )}
               </div>
+
+              {ocrResult.evaluation && ocrResult.evaluation.rules.length > 0 && (
+                <div className="p-3 bg-surface-800 rounded-lg space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs text-gray-400">Risk Score</span>
+                    <span className={`text-xs font-mono font-bold ${
+                      ocrResult.evaluation.riskLevel === 'high' ? 'text-cyber-red' :
+                      ocrResult.evaluation.riskLevel === 'medium' ? 'text-cyber-yellow' : 'text-gray-300'}`}>
+                      {ocrResult.evaluation.riskScore}/100 ({ocrResult.evaluation.riskLevel.toUpperCase()})
+                    </span>
+                  </div>
+                  {ocrResult.evaluation.rules.map((rule, i) => (
+                    <p key={i} className="text-xs text-gray-400 font-mono">• {rule.detail}</p>
+                  ))}
+                </div>
+              )}
             </div>
           ) : analyzing ? (
             <div className="flex flex-col items-center justify-center py-12">

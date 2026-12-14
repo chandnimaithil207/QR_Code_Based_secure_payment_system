@@ -2,10 +2,19 @@ import { useState, useRef, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { CreditCard, CheckCircle2, Hash, IndianRupee, User, Loader2, AlertCircle, XCircle, ScanLine, ArrowRight, Image as ImageIcon, CloudOff, CloudUpload } from 'lucide-react';
 import { supabase } from '../lib/supabaseClient';
+import { evaluateQrPayment, logFraudIncident } from '../lib/fraudEngine';
 import type { QRData } from '../types';
 
 type Phase = 'entry' | 'loading' | 'paying' | 'success' | 'rejected' | 'pending_sync';
 type RejectReason = 'invalid' | 'expired' | 'used' | 'fraud';
+
+interface RejectionInfo {
+  reason: RejectReason;
+  title: string;
+  riskScore: number;
+  riskLevel: string;
+  reasons: string[];
+}
 
 interface PendingSyncRecord {
   transactionId: string;
@@ -102,7 +111,7 @@ export default function CustomerPaymentPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [tokenInput, setTokenInput] = useState('');
   const [phase, setPhase] = useState<Phase>('entry');
-  const [rejectReason, setRejectReason] = useState<RejectReason | null>(null);
+  const [rejection, setRejection] = useState<RejectionInfo | null>(null);
   const [qrData, setQrData] = useState<QRData | null>(null);
   const [merchantUserId, setMerchantUserId] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState('');
@@ -117,19 +126,19 @@ export default function CustomerPaymentPage() {
   const retryTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const attemptSync = useCallback(async (record: PendingSyncRecord): Promise<boolean> => {
-    const { error: txError } = await supabase.from('transactions').insert({
-      transaction_id: record.transactionId,
-      qr_code_id: record.qrCodeId,
-      order_id: record.orderId,
-      amount: record.amount,
-      status: 'verified',
-      customer_name: record.customerName,
-      user_id: record.merchantUserId,
+    const { data: payResult, error: txError } = await supabase.rpc('complete_qr_payment', {
+      p_token: record.qrToken,
+      p_customer_name: record.customerName,
+      p_transaction_id: record.transactionId,
     });
 
     if (txError) return false;
+    if (!payResult?.success) {
+      // QR was already paid, cancelled, or expired while offline — stop retrying
+      removePendingSync(record.transactionId);
+      return true;
+    }
 
-    await supabase.from('qr_codes').update({ used: true }).eq('token', record.qrToken);
     removePendingSync(record.transactionId);
     return true;
   }, []);
@@ -245,65 +254,65 @@ export default function CustomerPaymentPage() {
     }
 
     setPhase('loading');
-    const { data, error: lookupError } = await supabase
-      .from('qr_codes')
-      .select('id, order_id, token, merchant_name, amount, expires_at, used, user_id')
-      .eq('token', token)
-      .maybeSingle();
 
-    if (lookupError) {
+    let evaluation;
+    try {
+      evaluation = await evaluateQrPayment({ token });
+    } catch {
       setError('Could not reach the payment service. Please try again.');
       setPhase('entry');
       return;
     }
 
-    if (!data) {
-      await logFraud(token, 'Invalid Token', 'Unknown payment token submitted');
-      setRejectReason('invalid');
+    if (!evaluation.allowed) {
+      const ruleCodes = evaluation.rules.map(r => r.code);
+      const fraudType = ruleCodes.includes('duplicate_payment') ? 'Duplicate Payment'
+        : ruleCodes.includes('invalid_token') ? 'Invalid Token'
+        : ruleCodes.includes('expired_qr') ? 'Expired QR'
+        : 'Payment Rejected';
+      const rejectMap: Record<string, { reason: RejectReason; title: string }> = {
+        invalid_token: { reason: 'invalid', title: 'Invalid Token' },
+        duplicate_payment: { reason: 'used', title: 'QR Code Already Used' },
+        expired_qr: { reason: 'expired', title: 'QR Code Expired' },
+        cancelled_qr: { reason: 'fraud', title: 'QR Code Cancelled' },
+        repeated_failures: { reason: 'fraud', title: 'Too Many Failed Attempts' },
+      };
+      const primary = ruleCodes.map(c => rejectMap[c]).find(Boolean) ?? { reason: 'fraud' as RejectReason, title: 'Payment Rejected' };
+
+      try {
+        await logFraudIncident({
+          transactionId: token,
+          fraudType,
+          description: evaluation.rules.map(r => r.detail).join('; '),
+          evaluation,
+        });
+      } catch {
+        // Logging failure must not block the rejection UX
+      }
+
+      setRejection({
+        reason: primary.reason,
+        title: primary.title,
+        riskScore: evaluation.riskScore,
+        riskLevel: evaluation.riskLevel,
+        reasons: evaluation.rules.map(r => r.detail),
+      });
       setPhase('rejected');
       return;
     }
 
-    if (data.used) {
-      await logFraud(token, 'Duplicate Payment', 'Payment attempted on an already-used QR code');
-      setRejectReason('used');
-      setPhase('rejected');
-      return;
-    }
-
-    if (new Date(data.expires_at) < new Date()) {
-      await logFraud(token, 'Expired QR', `Payment attempted after QR expiry (${new Date(data.expires_at).toLocaleString()})`);
-      setRejectReason('expired');
-      setPhase('rejected');
-      return;
-    }
-
+    const qr = evaluation.qr!;
     setQrData({
-      id: data.id,
-      orderId: data.order_id,
-      token: data.token,
-      merchantName: data.merchant_name,
-      amount: Number(data.amount),
-      expiryTime: data.expires_at,
-      used: data.used,
+      id: qr.id,
+      orderId: qr.order_id,
+      token,
+      merchantName: qr.merchant_name,
+      amount: Number(qr.amount),
+      expiryTime: '',
+      used: false,
     });
-    setMerchantUserId(data.user_id);
+    setMerchantUserId(qr.user_id);
     setPhase('paying');
-  };
-
-  const logFraud = async (token: string, fraudType: string, description: string): Promise<void> => {
-    const { data: qr } = await supabase
-      .from('qr_codes')
-      .select('user_id')
-      .eq('token', token)
-      .maybeSingle();
-    if (!qr) return;
-    await supabase.from('fraud_logs').insert({
-      transaction_id: token,
-      fraud_type: fraudType,
-      description,
-      user_id: qr.user_id,
-    });
   };
 
   const handlePay = async () => {
@@ -329,18 +338,26 @@ export default function CustomerPaymentPage() {
       attemptCount: 0,
     };
 
-    const { error: txError } = await supabase.from('transactions').insert({
-      transaction_id: txId,
-      qr_code_id: qrData.id,
-      order_id: qrData.orderId,
-      amount: qrData.amount,
-      status: 'verified',
-      customer_name: customerName.trim(),
-      user_id: merchantUserId,
+    // Atomic server-side payment: re-validates the QR and claims it in one step
+    const { data: payResult, error: payError } = await supabase.rpc('complete_qr_payment', {
+      p_token: qrData.token,
+      p_customer_name: customerName.trim(),
+      p_transaction_id: txId,
     });
 
-    if (txError) {
-      // Server insert failed — save locally and enter pending sync mode
+    if (payError || !payResult?.success) {
+      if (payResult && !payResult.success && payResult.reason === 'duplicate_payment') {
+        setRejection({
+          reason: 'used',
+          title: 'QR Code Already Used',
+          riskScore: Number(payResult.risk_score ?? 35),
+          riskLevel: (payResult.risk_level as string) ?? 'medium',
+          reasons: ['QR code was already paid'],
+        });
+        setPhase('rejected');
+        return;
+      }
+      // Server call failed (network) — save locally and enter pending sync mode
       addPendingSync(pendingRecord);
       setPendingSyncCount(1);
       setPendingSyncTxId(txId);
@@ -349,8 +366,6 @@ export default function CustomerPaymentPage() {
       startSyncRetry(pendingRecord);
       return;
     }
-
-    await supabase.from('qr_codes').update({ used: true }).eq('token', qrData.token);
 
     setResult({
       transactionId: txId,
@@ -369,6 +384,7 @@ export default function CustomerPaymentPage() {
     setCustomerName('');
     setResult(null);
     setRejectReason(null);
+    setRejection(null);
     setError(null);
     setPhase('entry');
     setSearchParams({});
@@ -577,19 +593,26 @@ export default function CustomerPaymentPage() {
             </div>
           )}
 
-          {phase === 'rejected' && rejectReason && (
+          {phase === 'rejected' && rejection && (
             <div className="text-center">
               <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-cyber-red/20 border border-cyber-red/50 mb-4">
                 <XCircle className="w-8 h-8 text-cyber-red" />
               </div>
-              <h2 className="text-xl font-bold text-white mb-1">
-                {rejectReason === 'invalid' && 'Invalid Token'}
-                {rejectReason === 'expired' && 'QR Code Expired'}
-                {rejectReason === 'used' && 'QR Code Already Used'}
-                {rejectReason === 'fraud' && 'Payment Rejected'}
-              </h2>
+              <h2 className="text-xl font-bold text-white mb-1">{rejection.title}</h2>
 
-              <button onClick={reset} className="w-full bg-surface-700 hover:bg-surface-600 text-white font-medium py-2.5 rounded-lg text-sm transition-all duration-200">
+              <div className="mt-4 p-3 bg-cyber-red/10 border border-cyber-red/30 rounded-lg text-left space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-gray-400">Risk Score</span>
+                  <span className={`text-xs font-mono font-bold ${rejection.riskLevel === 'high' ? 'text-cyber-red' : rejection.riskLevel === 'medium' ? 'text-cyber-yellow' : 'text-gray-300'}`}>
+                    {rejection.riskScore}/100 ({rejection.riskLevel.toUpperCase()} RISK)
+                  </span>
+                </div>
+                {rejection.reasons.map((r, i) => (
+                  <p key={i} className="text-xs text-gray-400 font-mono">• {r}</p>
+                ))}
+              </div>
+
+              <button onClick={reset} className="w-full bg-surface-700 hover:bg-surface-600 text-white font-medium py-2.5 rounded-lg text-sm transition-all duration-200 mt-4">
                 Try Another Token
               </button>
             </div>

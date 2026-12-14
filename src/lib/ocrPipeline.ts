@@ -1,4 +1,6 @@
 import { supabase } from './supabaseClient';
+import { evaluateScreenshot, logFraudIncident, computeScreenshotHash } from './fraudEngine';
+import type { FraudEvaluation } from './fraudEngine';
 
 export interface OCRExtractResult {
   transactionId: string;
@@ -12,7 +14,8 @@ export interface VerificationResult {
   date: string;
   customerName: string | null;
   verified: boolean;
-  status: 'verified' | 'mismatch' | 'not_found';
+  status: 'verified' | 'mismatch' | 'not_found' | 'manual_review';
+  evaluation?: FraudEvaluation;
 }
 
 export function preprocessImage(imageDataUrl: string): Promise<string> {
@@ -191,35 +194,48 @@ export function extractTransactionDetails(text: string): OCRExtractResult {
 
 export async function verifyAgainstDatabase(
   transactionId: string,
-  submittedAmount: string
+  submittedAmount: string,
+  screenshotHash?: string | null
 ): Promise<VerificationResult> {
   const cleanAmount = submittedAmount.replace(/[₹$,\s]/g, '');
   const parsedAmount = parseFloat(cleanAmount);
 
-  const { data: tx, error: lookupError } = await supabase
-    .from('transactions')
-    .select('transaction_id, amount, customer_name, status, created_at, user_id')
-    .eq('transaction_id', transactionId.trim())
-    .maybeSingle();
-
-  if (lookupError) {
-    throw new Error('Could not reach the verification service.');
+  if (isNaN(parsedAmount)) {
+    // OCR failure / unreadable amount is never auto-classified as fraud —
+    // it requires manual review instead.
+    return {
+      transactionId: transactionId.trim(),
+      amount: submittedAmount.trim(),
+      date: new Date().toLocaleDateString('en-IN'),
+      customerName: null,
+      verified: false,
+      status: 'manual_review',
+    };
   }
 
-  if (!tx) {
+  // Server-side evaluation: rules, risk score, and amounts come from the database
+  const evaluation = await evaluateScreenshot({
+    transactionId: transactionId.trim(),
+    submittedAmount: parsedAmount,
+    screenshotHash: screenshotHash ?? null,
+  });
+
+  if (!evaluation.found) {
+    await logFraudIncident({
+      transactionId: transactionId.trim(),
+      fraudType: 'Fake Transaction ID',
+      description: evaluation.rules.map(r => r.detail).join('; '),
+      evaluation,
+      source: 'screenshot',
+      screenshotHash: screenshotHash ?? null,
+    });
+
     await supabase.from('screenshot_verifications').insert({
       transaction_id: transactionId.trim(),
       submitted_amount: submittedAmount.trim(),
       matched: false,
       customer_name: null,
-    });
-
-    // Log as fraud: a screenshot was submitted for a transaction that doesn't exist
-    await supabase.from('fraud_logs').insert({
-      transaction_id: transactionId.trim(),
-      fraud_type: 'Screenshot Mismatch',
-      description: `Screenshot verification failed — transaction "${transactionId.trim()}" not found in database`,
-      user_id: null,
+      screenshot_hash: screenshotHash ?? null,
     });
 
     return {
@@ -229,40 +245,42 @@ export async function verifyAgainstDatabase(
       customerName: null,
       verified: false,
       status: 'not_found',
+      evaluation,
     };
   }
 
-  const amountMatches = !isNaN(parsedAmount) && Math.abs(Number(tx.amount) - parsedAmount) < 0.01;
-  const matched = amountMatches && tx.status === 'verified';
+  const action = evaluation.action;
 
   await supabase.from('screenshot_verifications').insert({
     transaction_id: transactionId.trim(),
     submitted_amount: submittedAmount.trim(),
-    matched,
-    customer_name: tx.customer_name ?? null,
+    matched: action === 'verified',
+    customer_name: evaluation.customerName,
+    screenshot_hash: screenshotHash ?? null,
   });
 
-  if (!matched) {
-    // Log as fraud: screenshot amount or status doesn't match server records
-    const reasons: string[] = [];
-    if (!amountMatches) reasons.push(`amount mismatch (submitted ₹${parsedAmount.toFixed(2)}, server ₹${Number(tx.amount).toFixed(2)})`);
-    if (tx.status !== 'verified') reasons.push(`transaction status is "${tx.status}"`);
-
-    await supabase.from('fraud_logs').insert({
-      transaction_id: transactionId.trim(),
-      fraud_type: 'Screenshot Mismatch',
-      description: `Screenshot verification failed — ${reasons.join('; ')}`,
-      user_id: tx.user_id ?? null,
+  if (action !== 'verified') {
+    await logFraudIncident({
+      transactionId: transactionId.trim(),
+      fraudType: 'Screenshot Mismatch',
+      description: evaluation.rules.map(r => r.detail).join('; '),
+      evaluation,
+      userId: evaluation.ownerUserId,
+      source: 'screenshot',
+      screenshotHash: screenshotHash ?? null,
     });
   }
 
   return {
-    transactionId: tx.transaction_id,
-    amount: Number(tx.amount).toLocaleString('en-IN', { minimumFractionDigits: 2 }),
-    date: new Date(tx.created_at).toLocaleString('en-IN'),
-    customerName: tx.customer_name,
-    verified: matched,
-    status: matched ? 'verified' : 'mismatch',
+    transactionId,
+    amount: evaluation.expectedAmount != null
+      ? evaluation.expectedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })
+      : submittedAmount,
+    date: new Date().toLocaleDateString('en-IN'),
+    customerName: evaluation.customerName,
+    verified: action === 'verified',
+    status: action === 'verified' ? 'verified' : action === 'manual_review' ? 'manual_review' : 'mismatch',
+    evaluation,
   };
 }
 
@@ -278,12 +296,22 @@ export async function processImageForVerification(
 
   const extracted = extractTransactionDetails(text);
 
+  onProgress?.('Hashing screenshot...');
+
+  let hash: string | null = null;
+  try {
+    hash = await computeScreenshotHash(imageDataUrl);
+  } catch {
+    hash = null;
+  }
+
   onProgress?.('');
 
   if (!extracted.transactionId || !extracted.amount) {
+    // OCR extraction failure alone is NOT fraud — requires manual review
     return { extracted, verification: null as unknown as VerificationResult };
   }
 
-  const verification = await verifyAgainstDatabase(extracted.transactionId, extracted.amount);
+  const verification = await verifyAgainstDatabase(extracted.transactionId, extracted.amount, hash);
   return { extracted, verification };
 }
