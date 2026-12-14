@@ -9,6 +9,7 @@ import CustomerPaymentPage from './pages/CustomerPaymentPage';
 import TransactionHistoryPage from './pages/TransactionHistoryPage';
 import ScreenshotVerifyPage from './pages/ScreenshotVerifyPage';
 import FraudMonitoringPage from './pages/FraudMonitoringPage';
+import FraudSimulationLabPage from './pages/FraudSimulationLabPage';
 import MyQRCodesPage from './pages/MyQRCodesPage';
 
 class ErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean; error: Error | null }> {
@@ -63,6 +64,7 @@ export default function App() {
             <Route path="/transactions" element={<TransactionHistoryPage />} />
             <Route path="/screenshot-verify" element={<ScreenshotVerifyPage />} />
             <Route path="/fraud-alerts" element={<FraudMonitoringPage />} />
+            <Route path="/fraud-lab" element={<FraudSimulationLabPage />} />
             <Route path="/my-qr-codes" element={<MyQRCodesPage />} />
           </Route>
           <Route path="*" element={<Navigate to="/login" replace />} />

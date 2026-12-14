@@ -1,6 +1,7 @@
 import { Outlet } from 'react-router-dom';
 import { Menu } from 'lucide-react';
 import Sidebar from './Sidebar';
+import FraudAlertBanner from './FraudAlertBanner';
 import { useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 
@@ -35,6 +36,8 @@ export default function DashboardLayout() {
             </div>
           </div>
         </header>
+
+        <FraudAlertBanner />
 
         <main className="flex-1 p-4 lg:p-6 overflow-auto">
           <Outlet />

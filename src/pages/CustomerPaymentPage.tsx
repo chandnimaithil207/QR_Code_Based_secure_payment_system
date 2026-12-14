@@ -246,7 +246,7 @@ export default function CustomerPaymentPage() {
 
   const loadByToken = async (override?: string) => {
     setError(null);
-    setRejectReason(null);
+    setRejection(null);
     const token = (override ?? tokenInput).trim();
     if (!token) {
       setError('Please enter your payment token.');
@@ -383,7 +383,6 @@ export default function CustomerPaymentPage() {
     setQrData(null);
     setCustomerName('');
     setResult(null);
-    setRejectReason(null);
     setRejection(null);
     setError(null);
     setPhase('entry');

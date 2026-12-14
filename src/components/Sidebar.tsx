@@ -8,6 +8,7 @@ import {
   X,
   ShieldCheck,
   ListOrdered,
+  FlaskConical,
 } from 'lucide-react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
@@ -19,6 +20,7 @@ const navItems = [
   { to: '/transactions', icon: ArrowLeftRight, label: 'Transactions' },
   { to: '/screenshot-verify', icon: ScanLine, label: 'Screenshot Verify' },
   { to: '/fraud-alerts', icon: ShieldAlert, label: 'Fraud Alerts' },
+  { to: '/fraud-lab', icon: FlaskConical, label: 'Simulation Lab' },
 ];
 
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {

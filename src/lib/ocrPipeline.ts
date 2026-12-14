@@ -255,7 +255,7 @@ export async function verifyAgainstDatabase(
     transaction_id: transactionId.trim(),
     submitted_amount: submittedAmount.trim(),
     matched: action === 'verified',
-    customer_name: evaluation.customerName,
+    customer_name: evaluation.customerName ?? null,
     screenshot_hash: screenshotHash ?? null,
   });
 
@@ -265,7 +265,7 @@ export async function verifyAgainstDatabase(
       fraudType: 'Screenshot Mismatch',
       description: evaluation.rules.map(r => r.detail).join('; '),
       evaluation,
-      userId: evaluation.ownerUserId,
+      userId: evaluation.ownerUserId ?? null,
       source: 'screenshot',
       screenshotHash: screenshotHash ?? null,
     });
