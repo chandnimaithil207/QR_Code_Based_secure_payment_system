@@ -57,3 +57,6 @@ src/
 supabase/
   migrations/     # Database schema
 ```
+
+## Author
+Chandni Maithil
