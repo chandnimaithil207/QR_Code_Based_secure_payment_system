@@ -1,4 +1,4 @@
-# QRPay Shield
+# SecureQR 
 
 A QR-based payment verification platform for merchants. Merchants generate dynamic QR codes for orders, customers pay through a public payment page, and payments are verified against a central database. Payment screenshots can be verified with on-device OCR, and every mismatch is logged to a fraud monitoring dashboard.
 
