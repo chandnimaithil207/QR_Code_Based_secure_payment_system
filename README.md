@@ -1,278 +1,90 @@
-# SecureQR – QR Payment Verification & Fraud Detection System
+# QRPay Shield (SecureQR)
 
-SecureQR is a QR-based payment verification and fraud detection platform designed for Indian merchants. It helps identify fake payment screenshots, duplicate transactions, expired QR codes, and suspicious payment activities through OCR-based verification and a rule-based fraud risk scoring engine.
-
-## Overview
-
-Digital payment screenshot fraud is a significant challenge for small merchants. Customers may present manipulated, reused, or fake payment confirmation screenshots to make payments appear successful.
-
-SecureQR addresses this problem by combining unique, time-limited QR codes, transaction validation, OCR-based screenshot verification, and fraud risk assessment to help merchants identify suspicious activities.
+A QR-based payment verification and fraud risk monitoring platform for Indian merchants. Merchants generate dynamic QR codes for orders, customers pay through a public payment page, and every payment is validated by a server-side fraud risk scoring engine. Payment screenshots can be verified with on-device OCR, and all suspicious activity is risk-scored, logged, and surfaced on a real-time fraud monitoring dashboard.
 
 ## Features
 
-SecureQR provides secure merchant authentication, unique QR code generation with time-based expiry, and a customer-friendly payment interface. It includes transaction tracking, OCR-based payment screenshot verification using Tesseract.js, and rule-based fraud detection to identify fake transaction IDs, duplicate payments, expired QR codes, and screenshot amount mismatches. The system also incorporates fraud risk scoring, duplicate screenshot detection, real-time fraud alerts, and a centralized monitoring dashboard for investigating suspicious activities. All payment amounts are displayed in Indian Rupees (₹).
+- **Merchant dashboard** — live stats (QRs awaiting payment, total paid, unique orders, verified payments, fraud alerts) with a 7-day transaction trend chart.
+- **QR code generation** — create per-order QR codes with a secure token, merchant name, amount, and expiry time. Codes can be cancelled or regenerated.
+- **Customer payment page** — a public, no-login page where customers pay by scanning the QR or pasting its token. Rejections show the exact risk score and reasons.
+- **Fraud risk scoring engine (server-side)** — every payment and screenshot verification is evaluated inside the database, so scores cannot be faked from the browser. Rules cover invalid tokens, duplicate payments, cancelled/expired QR codes, fake transaction IDs, amount mismatches, duplicate screenshots (perceptual hashing), and repeated failed attempts. Each incident gets a cumulative risk score from 0–100: Low (0–29), Medium (30–59), High (60–100).
+- **Atomic payments** — the payment completion function re-validates the QR and claims it in a single database operation, so a QR can never be paid twice, even with simultaneous requests. Amounts are read from the server record, never from the client.
+- **Screenshot verification (OCR)** — upload a payment screenshot; text is read locally with Tesseract.js, the transaction ID and amount are extracted, then validated server-side against the transaction record, its status, and duplicate-screenshot hashes. If OCR cannot read the amount reliably, the result is marked "Manual Review" — never auto-classified as fraud.
+- **Fraud monitoring dashboard** — suspicious attempt, high-risk, medium-risk, blocked, and screenshot-mismatch counters; fraud type distribution (pie) and risk score distribution (bar) charts; recent incidents; and a filterable incident log. An investigation panel shows the evidence, expected vs extracted amounts, triggered rules with points, risk score, and action taken. Merchants can mark incidents Reviewed, Resolved, or False Positive — original evidence is never deleted.
+- **Real-time fraud alerts** — a live banner appears the moment a new fraud incident is recorded for the signed-in merchant, showing the risk level and reason. Duplicate notifications from repeated subscriptions are suppressed.
+- **Fraud Simulation Lab** — a dedicated page with 8 test scenarios (invalid token, duplicate payment, expired QR, fake transaction ID, amount mismatch, duplicate screenshot, repeated failures, and one legitimate control payment). Each test runs the real validation logic and shows expected vs actual results, triggered rules, risk score, and action taken. All simulation records are tagged `is_simulation = true` and are excluded from the genuine fraud dashboard and statistics.
+- **My QR codes** — browse, reopen, cancel, and regenerate QR codes with live status (Pending / Paid / Expired / Cancelled).
+- **Currency** — Indian Rupees (₹) everywhere, formatted with the Indian numbering system (e.g. ₹1,25,000.00).
 
-## Application Preview
+## Tech stack
 
-<!-- Add your application screenshots here -->
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS 4, React Router
+- **Charts & UI:** Recharts, lucide-react, qrcode.react
+- **OCR:** Tesseract.js (runs entirely in the browser)
+- **Perceptual hashing:** 64-bit average-hash computed on a canvas for duplicate screenshot detection
+- **Backend:** Supabase (PostgreSQL, Row Level Security, Realtime, email/password authentication)
 
-| Merchant Dashboard | QR Code Generation |
+## Getting started
+
+1. Install dependencies:
+
+   ```bash
+   npm install
+   ```
+
+2. Start the dev server:
+
+   ```bash
+   npm run dev
+   ```
+
+3. Open the app, create an account on the login page, and sign in to reach the dashboard.
+
+The Supabase connection is pre-configured through environment variables (`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`).
+
+## How it works
+
+1. The merchant generates a QR code for an order (amount, expiry, unique token).
+2. The customer scans the QR or pastes the token on the public payment page.
+3. The token is evaluated by the server-side risk engine (invalid / duplicate / cancelled / expired / repeated failures), then the payment is completed atomically — the transaction is inserted and the QR claimed in one step.
+4. Rejected payments log a fraud incident with risk score and triggered rules; the merchant sees a live alert banner instantly.
+5. To validate a payment, the merchant uploads the customer's payment screenshot. OCR extracts the details, a perceptual hash of the image is computed, and everything is verified server-side.
+6. Any mismatch is logged with full evidence and appears on the fraud monitoring dashboard for investigation.
+
+## Risk rules and points
+
+| Rule | Points |
 |---|---|
-| <!-- Add dashboard screenshot --> | <!-- Add QR generation screenshot --> |
+| Invalid QR token | 40 |
+| Fake / nonexistent transaction ID | 45 |
+| Amount mismatch | 35 |
+| Duplicate payment (QR already used) | 35 |
+| Cancelled QR | 35 |
+| Expired QR | 30 |
+| Transaction not verified | 30 |
+| Duplicate screenshot (hash match) | 30 |
+| Duplicate transaction screenshot | 25 |
+| Repeated failures (3+ in one hour) | 25 |
 
-| Screenshot Verification | Fraud Monitoring |
-|---|---|
-| <!-- Add verification screenshot --> | <!-- Add fraud dashboard screenshot --> |
+Scores are cumulative and capped at 100. 0–29 = Low, 30–59 = Medium, 60–100 = High.
 
-**Live Demo:** Add your deployed application URL here.
+## Security model
 
-## How It Works
+- Row Level Security on every table; merchants can only read and manage their own rows.
+- Fraud rules, risk scores, and amounts are computed and stored server-side — the frontend cannot influence them.
+- Duplicate-payment prevention is atomic (conditional claim inside a single function).
+- Merchants may only change an incident's workflow status; risk evidence is immutable to clients.
+- Failed-attempt tracking lives in a table with no client access, so rate-limit history can't be wiped from the browser.
 
-### 1. QR Code Generation
-- Merchant logs into the application.
-- Enters the payment amount in Indian Rupees (₹).
-- The system generates a unique order ID and payment token.
-- A QR code is created with a 30-minute validity period.
-- The QR code and payment link can be shared with customers.
+## Project structure
 
-### 2. Customer Payment
-- Customer scans the QR code or enters the payment token.
-- The system validates the token, expiry time, and usage status.
-- Valid payment requests proceed through the application payment workflow.
-- Transaction information is stored in the database.
-- The QR code is marked as used to prevent duplicate processing.
-
-### 3. Screenshot Verification
-- Merchant uploads a payment confirmation screenshot.
-- Tesseract.js extracts the text from the image.
-- The system identifies the transaction ID and payment amount.
-- Extracted information is compared against stored transaction records.
-- The verification result indicates whether the transaction details match.
-
-### 4. Fraud Detection and Risk Assessment
-
-The fraud detection engine evaluates suspicious activities using predefined validation rules.
-
-| Fraud Scenario | Detection Method |
-|---|---|
-| Invalid Token | Token does not exist in the database |
-| Duplicate Payment | Previously used QR token is reused |
-| Expired QR | QR validity period has elapsed |
-| Fake Transaction ID | Transaction ID cannot be found in server records |
-| Screenshot Mismatch | Extracted amount differs from the recorded amount |
-| Duplicate Screenshot | Previously submitted or visually similar screenshot is detected |
-| Repeated Failed Attempts | Multiple suspicious attempts occur within a defined time window |
-
-### 5. Fraud Risk Scoring
-
-Each triggered detection rule contributes points to an overall risk score between 0 and 100.
-
-| Score | Risk Level | Recommended Action |
-|---|---|---|
-| 0–29 | Low | Normal processing |
-| 30–59 | Medium | Flag for review |
-| 60–100 | High | Block suspicious activity and generate an alert |
-
-The risk score represents a rule-based assessment, not a statistical probability of fraud.
-
-### 6. Fraud Monitoring
-Merchants can monitor:
-- Total suspicious attempts.
-- High-risk and medium-risk incidents.
-- Blocked attempts.
-- Screenshot mismatches.
-- Fraud type distribution.
-- Recent fraud activity.
-
-Real-time updates are provided through Supabase Realtime subscriptions.
-
-## Technology Stack
-
-| Category | Technology |
-|---|---|
-| Frontend | React.js, TypeScript |
-| Styling | Tailwind CSS |
-| Icons | Lucide React |
-| Backend Services | Supabase |
-| Database | PostgreSQL |
-| Authentication | Supabase Authentication |
-| OCR | Tesseract.js |
-| QR Generation | QR Code Generation Library |
-| QR Decoding | BarcodeDetector API, jsQR |
-| Image Processing | HTML Canvas API |
-| Real-Time Updates | Supabase Realtime |
-| Database Security | Supabase Row Level Security |
-| Build Tool | Vite |
-
-## System Architecture
-
-The application follows a component-based frontend architecture supported by Supabase services and a PostgreSQL database.
-
-**Major components:**
-
-1. React frontend – Merchant dashboard, customer payment interface, QR management, and screenshot verification.
-2. Supabase services – Authentication, database operations, and real-time event subscriptions.
-3. OCR pipeline – Image processing, text extraction, and transaction information identification.
-4. Fraud detection engine – Validation rules, risk assessment, and incident generation.
-5. PostgreSQL database – Merchant records, QR codes, transactions, and fraud logs.
-
-## Database Structure
-
-| Table | Responsibility |
-|---|---|
-| qr_codes | QR tokens, order IDs, amounts, expiry times, and usage status |
-| transactions | Payment transaction records and customer details |
-| fraud_logs | Suspicious activities and fraud incidents |
-| screenshot_verifications | Screenshot verification attempts and results |
-| product_presets | Saved merchant payment presets |
-
-Row Level Security (RLS) is used to restrict access to merchant-specific records.
-
-## Prerequisites
-
-Before running the project, ensure you have:
-
-- Node.js (LTS recommended)
-- npm
-- Git
-- A Supabase account
-- A configured Supabase project
-
-## Installation and Setup
-
-### 1. Clone the repository
-
-```bash
-git clone YOUR_REPOSITORY_URL
-cd SecureQR
 ```
-
-### 2. Install dependencies
-
-```bash
-npm install
+src/
+  pages/          # Login, dashboard, QR generation, payment, history, OCR verify, fraud monitoring, simulation lab
+  components/     # Layout, sidebar, stat cards, badges, live fraud alert banner
+  hooks/          # Auth context and route protection
+  lib/            # Supabase client, OCR pipeline, fraud engine client, currency formatter
+  types/          # Shared TypeScript types
+supabase/
+  migrations/     # Database schema, risk engine functions, RLS policies
 ```
-
-### 3. Configure environment variables
-
-Create a `.env` file in the root directory.
-
-```env
-VITE_SUPABASE_URL=your_supabase_project_url
-VITE_SUPABASE_ANON_KEY=your_supabase_publishable_or_anon_key
-```
-
-Never expose your Supabase service-role key in frontend code.
-
-### 4. Configure Supabase
-
-- Create the required PostgreSQL tables.
-- Configure database relationships.
-- Enable Row Level Security.
-- Apply the required RLS policies.
-- Configure Supabase Authentication.
-- Enable Realtime for the relevant tables.
-
-### 5. Start the development server
-
-```bash
-npm run dev
-```
-
-The application will be available at:
-
-```text
-http://localhost:5173
-```
-
-### 6. Create a production build
-
-```bash
-npm run build
-```
-
-## Project Structure
-
-The following is a representative structure; adjust it to match the actual repository.
-
-```text
-SecureQR/
-│
-├── public/
-│
-├── src/
-│   ├── components/
-│   │
-│   ├── pages/
-│   │   ├── Dashboard.tsx
-│   │   ├── GenerateQR.tsx
-│   │   ├── CustomerPaymentPage.tsx
-│   │   ├── ScreenshotVerifyPage.tsx
-│   │   ├── FraudAlerts.tsx
-│   │   ├── Transactions.tsx
-│   │   └── MyQRCodes.tsx
-│   │
-│   ├── lib/
-│   │   ├── ocrPipeline.ts
-│   │   └── supabase.ts
-│   │
-│   ├── hooks/
-│   ├── assets/
-│   ├── App.tsx
-│   └── main.tsx
-│
-├── .env.example
-├── package.json
-├── vite.config.ts
-└── README.md
-```
-
-## Testing and Validation
-
-The application should be validated using the following scenarios:
-
-| Test Case | Expected Result |
-|---|---|
-| Valid QR token | Payment workflow proceeds |
-| Invalid token | Request rejected and incident logged |
-| Duplicate payment | Second payment blocked |
-| Expired QR | Payment request rejected |
-| Valid transaction screenshot | Verification succeeds |
-| Incorrect screenshot amount | Mismatch detected and logged |
-| Invalid transaction ID | Verification rejected |
-| Duplicate screenshot | Similarity check flags the submission |
-| Repeated failed attempts | Risk score increases |
-| Real-time fraud event | Merchant receives an alert |
-
-## Security Considerations
-
-- Supabase Authentication for merchant access.
-- Row Level Security for merchant-specific data isolation.
-- Server-side validation for critical payment operations.
-- Single-use QR code validation.
-- Expiry checks for payment requests.
-- Database-backed transaction verification.
-- Fraud incident logging and investigation records.
-- Protection against duplicate payment processing.
-
-## Limitations
-
-- The current payment workflow records transactions within the application; actual UPI or bank settlement confirmation requires integration with a payment gateway or authorized verification API.
-- Similarity-based screenshot detection may require manual investigation.
-
-## Future Enhancements
-
-- Integration with verified UPI payment gateway APIs.
-- Machine learning-based fraud detection.
-- Advanced image manipulation detection.
-- Enhanced fraud analytics and reporting.
-- Automated merchant notifications.
-- Improved transaction anomaly detection.
-
-## License
-Licensed by MIT
-
-## Author
-Chandni Maithil 
-
-

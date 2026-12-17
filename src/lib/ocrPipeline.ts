@@ -277,7 +277,7 @@ export async function verifyAgainstDatabase(
       ? evaluation.expectedAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })
       : submittedAmount,
     date: new Date().toLocaleDateString('en-IN'),
-    customerName: evaluation.customerName,
+    customerName: evaluation.customerName ?? null,
     verified: action === 'verified',
     status: action === 'verified' ? 'verified' : action === 'manual_review' ? 'manual_review' : 'mismatch',
     evaluation,

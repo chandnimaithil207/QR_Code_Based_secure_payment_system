@@ -3,7 +3,7 @@
 ## Product intent & audience
 
 - **QRPay Shield**: QR-code payment app with OCR screenshot verification and fraud monitoring.
-- Two main user groups: merchants (dashboard-facing) and customers (public payment page).
+- Primary audience: Indian merchants (₹ currency, Indian number formatting) via a dashboard; customers use a public payment page.
 
 ## Brand personality & voice
 
@@ -11,16 +11,17 @@
 
 ## Visual design & UX direction
 
-- Merchant dashboard as the primary authenticated surface.
-- Public customer-facing payment page (accessible without auth).
-- Transaction history and fraud alerts are core UI surfaces.
+- Merchant dashboard is the primary authenticated surface; customer payment page is public (no auth).
+- Core UI surfaces: transaction history, fraud dashboard with an investigation panel, real-time alert banner (fires when a test incident is logged), Simulation Lab page for running test fraud scenarios.
 
 ## Decisions, constraints & rationale
 
 - Framework: Vite + React.
-- Auth requires database connectivity; credentials live in secure storage, not in code (never store actual values in memory).
-- README.md documents features, verification flow, stack, and run instructions.
+- Fraud system architecture: server-side risk scoring engine with point-based rules and Low/Medium/High thresholds; atomic payment protection to prevent double-processing; OCR verification includes duplicate-screenshot detection.
+- Database secured via RLS; auth credentials live in secure storage, never in code or memory.
+- README.md documents overview, features, payment/verification flow, risk rules table, security model, getting started, and project structure.
 
 ## Open questions & assumptions
 
-- Login fails with "Failed to fetch" — likely the app cannot reach the database. Connectivity fix is pending; awaiting user go-ahead to investigate.
+- Login previously failed with "Failed to fetch" — suspected database connectivity; fix status unconfirmed.
+- Fraud pages and Simulation Lab are wired to real DB logic and the production build passes, but live browser testing hasn't been done; user was asked to run the 8 Simulation Lab scenarios with their own data.
